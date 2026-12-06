@@ -39,7 +39,7 @@ function parseTicket(text){
  const lines=normalizeDigit(text).replace(/\r/g,'').split('\n').map(x=>x.trim()).filter(Boolean),s=lines.join('\n');
  let train=firstMatch(s,/(?:ขบวน\s*(?:รถ)?(?:ที่|เลขที่)?|train\s*(?:no\.?|number)?)[\s:#-]*([0-9]{1,4})/i);
  if(!train)train=firstMatch(s,/\b([0-9]{1,3})\s*(?:ด่วนพิเศษ|ด่วน|เร็ว|ธรรมดา)/);
- const klass=firstMatch(s,/(ด่วนพิเศษ|ด่วน|รถเร็ว|เร็ว|ธรรมดา|ชานเมือง|ท้องถิ่น)/);
+ const klass=firstMatch(s,/(ด่วนพิเศษ\s*ดีเซลราง|ด่วนพิเศษ|ด่วน|รถเร็ว|เร็ว|ธรรมดา|ชานเมือง|ท้องถิ่น)/).replace(/ด่วนพิเศษ\s+ดีเซลราง/,'ด่วนพิเศษดีเซลราง');
  let name='';
  // A printed SRT ticket typically lists the passenger just AFTER issuance timestamp and BEFORE gender / concession.
  const markers=lines.map((l,i)=>/\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4}\s+\d{1,2}:\d{2}\b/.test(l)?i:-1).filter(i=>i>=0);
@@ -50,7 +50,7 @@ function parseTicket(text){
  }
  // Read station labels from the same line as departure/arrival times.
  // OCR may split or misspell a station; time anchors are more reliable than a fixed station list.
- const stationCatalog=['สถานีกลางกรุงเทพอภิวัฒน์','กรุงเทพอภิวัฒน์','กรุงเทพ','ชุมทางตลิ่งชัน','ตลิ่งชัน','ธนบุรี','บางบำหรุ','ศาลายา','ชุมพร','สุราษฎร์ธานี','หาดใหญ่','หัวหิน','นครศรีธรรมราช','ตรัง','กันตัง','ยะลา','ปาดังเบซาร์','สุไหงโก-ลก'];
+ const stationCatalog=['สถานีกลางกรุงเทพอภิวัฒน์','กรุงเทพอภิวัฒน์','กรุงเทพ','ชุมทางตลิ่งชัน','ตลิ่งชัน','ธนบุรี','บางบำหรุ','ศาลายา','ชุมพร','สุราษฎร์ธานี','หาดใหญ่','ประจวบคีรีขันธ์','หัวหิน','นครศรีธรรมราช','ตรัง','กันตัง','ยะลา','ปาดังเบซาร์','สุไหงโก-ลก'];
  const stationAliases={'ขุมพร':'ชุมพร','ซุมพร':'ชุมพร','ชุมพs':'ชุมพร'};
  function cleanStationPart(raw){
    return normalizeThaiOCR(raw)
@@ -70,10 +70,36 @@ function parseTicket(text){
    if(canonical)return canonical;
    return stationAliases[before]||before;
  }
+ function validClock(value){
+   const m=String(value||'').match(/^(\d{1,2})[:.](\d{2})$/);
+   if(!m||Number(m[1])>23||Number(m[2])>59)return '';
+   return m[1].padStart(2,'0')+':'+m[2];
+ }
+ let depart=validClock(firstMatch(s,/(?:ออก(?:จาก)?|departure|dep\.?)[\s:]*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})(?!\d)/i));
+ const arrive=validClock(firstMatch(s,/(?:ถึง|arrival|arr\.?)[\s:]*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})(?!\d)/i));
  let origin='',destination='';
  for(const line of lines){
    if(!origin)origin=stationFromTimeAnchor(line,'departure');
    if(!destination)destination=stationFromTimeAnchor(line,'arrival');
+ }
+ // Observed SRT OCR confusion: ออก -> oof. Recover only in a paired journey
+ // row, following a train/service header and preceding a confirmed arrival row.
+ // Do not reinterpret arbitrary English text, issuance timestamps, or unknown locations.
+ if((!depart||!origin)&&destination&&arrive){
+   const recovered=[];
+   for(let i=0;i<lines.length;i++){
+     const line=lines[i],m=line.match(/(?:^|\s)oof\s*([0-2]?\d[:.]\d{2})(?!\d)/i);
+     if(!m)continue;
+     const clock=validClock(m[1]);
+     if(!clock)continue;
+     const before=cleanStationPart(line.slice(0,m.index));
+     const st=stationCatalog.find(x=>before===x||before.replace(/\s+/g,'')===x);
+     if(!st||st===destination||(origin&&origin!==st)||(depart&&depart!==clock))continue;
+     const header=lines.slice(Math.max(0,i-4),i).some(l=>/(?:\b\d{1,4}\s*(?:ด่วนพิเศษ|ด่วน|เร็ว|ธรรมดา)|ขบวน\s*(?:รถ)?\s*\d{1,4})/.test(l));
+     const paired=lines.slice(i+1,i+3).some(l=>stationFromTimeAnchor(l,'arrival')===destination&&validClock(firstMatch(l,/(?:ถึง|arrival|arr\.?)[\s:]*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})(?!\d)/i))===arrive);
+     if(header&&paired)recovered.push({station:st,clock});
+   }
+   if(recovered.length===1){origin=origin||recovered[0].station;depart=depart||recovered[0].clock;}
  }
  // Older/atypical layouts may place station and time on different lines.
  // Only use catalog fallback when there are exactly two distinct matches.
@@ -90,9 +116,16 @@ function parseTicket(text){
  const dated=journey.map(parseThaiDate).filter(Boolean);
  if(dated.length===1)date=dated[0];
  if(!date){const months=lines.filter(l=>/\d\s*(?:กุย|กูย|ก\.?ย\.?|กันยายน|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|ตุลาคม|พฤศจิกายน|ธันวาคม)/.test(l));if(months.length===1)date=parseThaiDate(months[0]);}
- const depart=firstMatch(s,/(?:ออก(?:จาก)?|departure|dep\.?)[\s:]*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})/i).replace('.',':');
- const arrive=firstMatch(s,/(?:ถึง|arrival|arr\.?)[\s:]*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})/i).replace('.',':');
- return {name,train,klass,date,origin,destination,departure:depart,arrival:arrive};
+ // A coach number is not a seat number, fare, or ticket ID. Accept only
+ // an explicit coach label, and leave ambiguous values for manual confirmation.
+ const coaches=new Set();
+ for(const line of lines){
+   for(const m of line.matchAll(/(?:คัน\s*ที่|(?:coach|car)\s*(?:no\.?|number)\s*[:#-]?)[\s:#-]*([0-9]{1,3})(?![0-9])/gi)){
+     if(Number(m[1])>0)coaches.add(String(Number(m[1])));
+   }
+ }
+ const car=coaches.size===1?[...coaches][0]:'';
+ return {name,train,klass,date,origin,destination,departure:depart,arrival:arrive,car};
 }
 
 if(typeof module!=="undefined")module.exports={parseTicket,parseThaiDate};
