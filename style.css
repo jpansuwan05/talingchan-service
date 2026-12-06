@@ -134,3 +134,20 @@ body{height:auto;min-height:100dvh;overflow:auto;padding:12px 0;box-sizing:borde
 .staff-avatar .staff-photo,.staff-placeholder{width:100%;height:100%;border-radius:50%;overflow:hidden}.staff-placeholder{display:grid;place-items:center}.staff-placeholder svg{width:70%;height:70%}.staff-avatar .staff-photo,.staff-placeholder{pointer-events:none}.kiosk .staff-avatar{cursor:pointer;touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}.staff-avatar.holding::after{content:"";position:absolute;inset:-5px;border:4px solid #0a58ca;border-radius:50%;animation:tcHold 5s linear forwards;pointer-events:none}@keyframes tcHold{from{opacity:.25;transform:scale(1.13)}to{opacity:1;transform:scale(1)}}
 @media (orientation:landscape) and (min-width:750px){.kiosk .staff-avatar{width:clamp(100px,15vw,180px);height:clamp(100px,15vw,180px)}.kiosk .staff-avatar .staff-photo{width:100%;height:100%}}
 #returnStatus{color:#64748b;font-size:14px} .photo-help{font-size:13px;color:#475569;text-align:left;line-height:1.5;margin:4px 0 8px}
+
+/* MVP 1.1.1 — fit full staff name on landscape kiosk only */
+@media (orientation: landscape) and (min-width: 750px) {
+  .kiosk #ratingView { grid-template-columns: minmax(0, 1.18fr) minmax(0, 2.82fr); }
+  .kiosk #ratingView .staff-panel { min-width: 0; padding-inline: 12px; }
+  .kiosk #staffNameDisplay { width: 100%; min-width: 0; max-width: 100%; white-space: nowrap; line-height: 1.5; }
+  .kiosk #staffNameDisplay.tc-name-wrap { white-space: normal; overflow-wrap: anywhere; }
+}
+
+/* MVP 1.1.2 — station master contact on rating screens only */
+#ratingView .station-contact { margin-top: 8px; color: #334155; font-size: 14px; font-weight: 500; line-height: 1.65; padding: 0 4px; }
+#ratingView .station-contact strong, #ratingView .station-contact a { color: #9b1c1c; font-weight: 700; white-space: nowrap; }
+#ratingView .station-contact a { text-decoration: underline; text-underline-offset: 2px; }
+#ratingView .station-contact-role { display: inline-block; max-width: 100%; }
+@media (orientation: landscape) and (min-width: 750px) {
+  .kiosk #ratingView .station-contact { font-size: clamp(14px, 1.25vw, 18px); }
+}

@@ -1,4 +1,4 @@
-<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ประเมินความพึงพอใจ | ชุมทางตลิ่งชัน</title><link rel="stylesheet" href="style.css?v=1.1"><link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet"></head><body class="kiosk" data-mode="kiosk">
+<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ประเมินความพึงพอใจ | ชุมทางตลิ่งชัน</title><link rel="stylesheet" href="style.css?v=1.1.2"><link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet"></head><body class="kiosk" data-mode="kiosk">
 <header class="app-header"><span class="station-title">สถานีชุมทางตลิ่งชัน</span></header>
 <section id="loginView" class="container view-center hidden"><h2>เข้าสู่ระบบพนักงาน</h2><form id="loginForm"><input class="form-input" id="staffId" placeholder="รหัสพนักงาน" required autocomplete="username"><input class="form-input" id="password" type="password" placeholder="รหัสผ่าน" required autocomplete="current-password"><button class="btn">เข้าสู่ระบบ</button></form><p id="loginStatus" role="status"></p></section>
 <section id="loadingView" class="container view-center"><h2 id="loadingTitle">กำลังโหลดข้อมูล</h2><p id="loadingMsg" role="status"></p><div class="service-actions"><button class="btn" onclick="openService('assist')">สแกนตั๋ว / ขอความช่วยเหลือ</button><button class="btn" onclick="openService('fondue')">แจ้งปัญหา</button></div></section>
@@ -32,8 +32,49 @@
     </div>
 
 <div class="input-capsule"><input id="feedbackInput" class="feedback-input" maxlength="500" placeholder="ข้อเสนอแนะเพิ่มเติม (ไม่บังคับ)"><button id="micBtn" type="button" class="mic-btn" aria-label="กดค้างเพื่อพูด">🎙</button></div>
-<div class="service-actions"><button class="btn" onclick="openService('assist')">📷 สแกนตั๋ว / ขอความช่วยเหลือ</button><button class="btn" style="background:#047857" onclick="openService('fondue')">แจ้งปัญหา · Station Fondue</button></div><div class="status-line" id="queueStatus" role="status"></div><div class="footer-text">ขอบคุณที่ใช้บริการ</div></section>
+<div class="service-actions"><button class="btn" onclick="openService('assist')">📷 สแกนตั๋ว / ขอความช่วยเหลือ</button><button class="btn" style="background:#047857" onclick="openService('fondue')">แจ้งปัญหา · Station Fondue</button></div><div class="status-line" id="queueStatus" role="status"></div><div class="footer-text">ขอบคุณที่ใช้บริการ<div class="station-contact">หากไม่ได้รับการบริการที่ดี ติดต่อ <strong>02-4815197</strong> <span class="station-contact-role">(นายสถานีชุมทางตลิ่งชัน)</span></div></div></section>
 <section id="reasonView" class="container view-center hidden"><h2>เกิดข้อขัดข้องในเรื่องใด?</h2><p>ไม่บังคับตอบ</p><div class="reason-grid"><button class="reason-btn" onclick="submitFinalRating('บริการล่าช้า')">บริการล่าช้า</button><button class="reason-btn" onclick="submitFinalRating('พูดจาไม่สุภาพ')">พูดจาไม่สุภาพ</button><button class="reason-btn" onclick="submitFinalRating('ให้ข้อมูลผิด/ไม่ครบ')">ให้ข้อมูลผิด/ไม่ครบ</button><button class="reason-btn" onclick="submitFinalRating('ขั้นตอนยุ่งยาก')">ขั้นตอนยุ่งยาก</button></div><button class="btn" onclick="submitFinalRating('')">ข้าม / ส่งคะแนน</button></section>
 <section id="thankyouView" class="container view-center hidden"><h2>ขอบคุณสำหรับการประเมิน</h2><p id="ratingResult" role="status"></p><p id="returnStatus" role="status"></p><button class="btn hidden" id="again" type="button">กลับหน้าประเมิน</button></section>
 <div id="serviceOverlay" class="service-overlay hidden"><button onclick="closeService()">← กลับหน้าประเมิน / ปิดบริการ</button><iframe id="serviceFrame" title="บริการสถานี" allow="camera; microphone" referrerpolicy="no-referrer"></iframe></div>
-<script src="config.js"></script><script src="api.js"></script><script src="photo-url.js?v=1.1"></script><script src="rating.js?v=1.1"></script></body></html>
+<script src="config.js"></script><script src="api.js"></script><script src="photo-url.js?v=1.1"></script><script src="rating.js?v=1.1"></script><script>
+/* MVP 1.1.1 — fit the actual rendered name, including after font loading. */
+(() => {
+  const name = document.getElementById('staffNameDisplay');
+  const panel = name.closest('.staff-panel');
+  const landscape = window.matchMedia('(orientation: landscape) and (min-width: 750px)');
+  let frame = 0;
+  function fit() {
+    frame = 0;
+    name.style.removeProperty('font-size');
+    name.classList.remove('tc-name-wrap');
+    if (!landscape.matches || !name.clientWidth || !name.textContent.trim()) return;
+    const max = parseFloat(getComputedStyle(name).fontSize) || 22;
+    const min = 12;
+    let size = max;
+    while (name.scrollWidth > name.clientWidth && size > min) {
+      size = Math.max(min, size - 0.5);
+      name.style.fontSize = size + 'px';
+    }
+    // Exceptional names: keep all characters readable rather than clip them.
+    if (name.scrollWidth > name.clientWidth) name.classList.add('tc-name-wrap');
+  }
+  function schedule() {
+    if (!frame) frame = requestAnimationFrame(fit);
+  }
+  new MutationObserver(schedule).observe(name, { childList: true, characterData: true, subtree: true });
+  if (window.ResizeObserver) {
+    let previousWidth = -1;
+    new ResizeObserver(() => {
+      const width = panel.clientWidth;
+      if (width !== previousWidth) { previousWidth = width; schedule(); }
+    }).observe(panel);
+  }
+  window.addEventListener('resize', schedule);
+  if (landscape.addEventListener) landscape.addEventListener('change', schedule);
+  if (document.fonts) {
+    document.fonts.ready.then(schedule);
+    if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', schedule);
+  }
+  schedule();
+})();
+</script></body></html>
