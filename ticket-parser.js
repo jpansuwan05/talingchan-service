@@ -37,9 +37,9 @@ function cleanNameCandidate(line){
  return parts.join(' ');
 }
 const SERVICE_TYPES='ด่วนพิเศษ\\s*ดีเซลราง|ด่วนพิเศษ|ด่วน|รถเร็ว|เร็ว|ธรรมดา|ชานเมือง|ท้องถิ่น';
-const SERVICE_DAMAGE={'ดวนฟเศษดิเซลราง':'ด่วนพิเศษดีเซลราง'};
+const SERVICE_DAMAGE={'ดวนฟเศษดิเซลราง':'ด่วนพิเศษดีเซลราง','ด่วนพิเศษดีเขลราง':'ด่วนพิเศษดีเซลราง','ด่วนทิเศษดียลรง':'ด่วนพิเศษดีเซลราง'};
 function serviceFromLine(line){
- const m=normalizeDigit(line).match(new RegExp('(?:^|\\s)(?:ขบวน\\s*(?:รถ)?\\s*)?(\\d{1,4})\\s*('+SERVICE_TYPES+'|ดวนฟเศษดิเซลราง)(?=\\s|$|[0-9])'));
+ const m=normalizeDigit(line).match(new RegExp('(?:^|\\s)(?:ขบวน\\s*(?:รถ)?\\s*)?(\\d{1,4})\\s*('+SERVICE_TYPES+'|'+Object.keys(SERVICE_DAMAGE).join('|')+')(?=\\s|$|[0-9])'));
  if(!m||Number(m[1])<1)return null;
  return {train:String(Number(m[1])),klass:SERVICE_DAMAGE[m[2]]||m[2].replace(/ด่วนพิเศษ\s+ดีเซลราง/,'ด่วนพิเศษดีเซลราง')};
 }
@@ -60,6 +60,7 @@ function parseTicket(text){
  const service=uniqueServices.length===1?JSON.parse(uniqueServices[0]):null;
  let train=service?.train||firstMatch(s,/(?:ขบวน\s*(?:รถ)?(?:ที่|เลขที่)?|train\s*(?:no\.?|number)?)[\s:#-]*([0-9]{1,4})/i);
  const klass=service?.klass||'';
+ if(!train&&/การรถไฟแห่งประเทศไทย|รถไฟแห่งประเทศไทย/.test(s)){const candidates=[...new Set(lines.map(l=>l.match(/^\s*(\d{1,4})\s+(?:ด่วน|ดวน|ธรรมดา|เร็ว|ชานเมือง|ท้องถิ่น)/)?.[1]).filter(Boolean))];if(candidates.length===1&&Number(candidates[0])>0)train=String(Number(candidates[0]));}
  let name='';
  const gender=/^[\s|:;=\-]*(?:ชาย|หญิง)(?:\s|$)/;
  const headerIndex=headers.length?headers[0].i:lines.length;
@@ -72,8 +73,8 @@ function parseTicket(text){
  if(anchored.length===1)name=anchored[0];
  // Read station labels from the same line as departure/arrival times.
  // OCR may split or misspell a station; time anchors are more reliable than a fixed station list.
- const stationCatalog=['สถานีกลางกรุงเทพอภิวัฒน์','กรุงเทพอภิวัฒน์','กรุงเทพ','ชุมทางตลิ่งชัน','ตลิ่งชัน','ธนบุรี','บางบำหรุ','ศาลายา','ชุมพร','สุราษฎร์ธานี','หาดใหญ่','ประจวบคีรีขันธ์','หัวหิน','นครศรีธรรมราช','ตรัง','กันตัง','ยะลา','ปาดังเบซาร์','สุไหงโก-ลก'];
- const stationAliases={'ขุมพร':'ชุมพร','ซุมพร':'ชุมพร','ชุมพs':'ชุมพร','ชุมทางตลิงชัน':'ชุมทางตลิ่งชัน','ตลิงชัน':'ตลิ่งชัน','บางบําหรุ':'บางบำหรุ','กรุงเทพอภิวัฒน์':'สถานีกลางกรุงเทพอภิวัฒน์','สถานีึกลางกรุงเทพอภิวัฒน์':'สถานีกลางกรุงเทพอภิวัฒน์'};
+ const stationCatalog=['สถานีกลางกรุงเทพอภิวัฒน์','กรุงเทพอภิวัฒน์','กรุงเทพ','ชุมทางตลิ่งชัน','ตลิ่งชัน','ธนบุรี','บางบำหรุ','ศาลายา','ชุมพร','สุราษฎร์ธานี','หาดใหญ่','ประจวบคีรีขันธ์','หัวหิน','นครศรีธรรมราช','ตรัง','กันตัง','ยะลา','ปาดังเบซาร์','สุไหงโก-ลก','กันทรารมย์',...((typeof window!=='undefined'&&Array.isArray(window.SRT_STATION_NAMES))?window.SRT_STATION_NAMES:[])];
+ const stationAliases={'ขุมพร':'ชุมพร','ซุมพร':'ชุมพร','ชุมพs':'ชุมพร','ชุมทางตลิงชัน':'ชุมทางตลิ่งชัน','ตลิงชัน':'ตลิ่งชัน','บางบําหรุ':'บางบำหรุ','กรุงเทพอภิวัฒน์':'สถานีกลางกรุงเทพอภิวัฒน์','สถานีึกลางกรุงเทพอภิวัฒน์':'สถานีกลางกรุงเทพอภิวัฒน์','กันทรารมมย์':'กันทรารมย์'};
  function canonicalStation(v){return stationAliases[v]||v;} 
  function cleanStationPart(raw){
    return normalizeThaiOCR(raw)
@@ -136,6 +137,17 @@ function parseTicket(text){
      pairs.push({a,b});
    }
    if(pairs.length===1){const {a,b}=pairs[0];origin=origin||a.station;destination=destination||b.station;depart=depart||a.clock;arrive=arrive||b.clock;}
+ }
+ // Independent route rows: only match known station names in the journey block.
+ // A stamp elsewhere on the ticket is not a route station.
+ if(service&&headers.length===1){
+   const block=lines.slice(headers[0].i+1,headers[0].i+7).filter(l=>!/(?:ชั้น|คันที่|ที่นั่ง|ราคา)/.test(l));
+   const names=[...new Set([...stationCatalog,...Object.keys(stationAliases)])].sort((a,b)=>b.length-a.length);
+   const rowStation=l=>{const t=l.replace(/^[\s|:;,.=\-]+/,'').trim();const n=names.find(x=>t.startsWith(x)&&!/[ก-๙]/.test(t[x.length]||''));return n?canonicalStation(n):'';};
+   const rows=block.map((l,i)=>({i,station:rowStation(l)})).filter(x=>x.station);
+   if(rows.length===2&&rows[0].station!==rows[1].station&&rows[1].i-rows[0].i<=2){
+     if((!origin||origin===rows[0].station)&&(!destination||destination===rows[1].station)){origin=origin||rows[0].station;destination=destination||rows[1].station;}
+   }
  }
  // Older/atypical layouts may place station and time on different lines.
  // Only use catalog fallback when there are exactly two distinct matches.
