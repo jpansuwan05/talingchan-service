@@ -26,32 +26,55 @@ function parseThaiDate(text){
  }
  return '';
 }
+// Name must come from the passenger area, never from the lower ticket body.
 function cleanNameCandidate(line){
- // OCR sometimes appends English / ticket codes to the right of the Thai passenger name.
- const prefix=normalizeThaiOCR(line).match(/^\s*([ก-๙][ก-๙\s]{4,60})(?=\s{2,}|\s+[A-Za-z]|$)/);
- if(!prefix)return '';
- let s=prefix[1].trim().replace(/\s+/g,' ');
- if(/(?:การรถไฟ|แห่งประเทศไทย|กรุงเทพ|ชุมพร|ตลิ่งชัน|สถานี|ด่วน|รถนอน|ตั๋ว|ใบเบิก|ชั้น|ชาย|หญิง|ออก|ถึง|บาท|ขบวน)/.test(s))return '';
- if(!/^[ก-๙ ]+$/.test(s)||s.replace(/ /g,'').length<8)return '';
- return s;
+ let s=String(line||'').replace(/[\u200B-\u200D\uFEFF]/g,'').trim();
+ s=s.replace(/^[|:;=§\-\s]+/,'').replace(/^[ก-ฮ]\s{2,}(?=[ก-ฮ])/,'');
+ s=s.split(/\s{2,}|\|/)[0].trim().replace(/\s+[\-.,:;0-9๐-๙\s]+$/,'').trim();
+ s=s.replace(/^(?:นางสาว|นาย|นาง|เด็กชาย|เด็กหญิง)\s*/, '').trim();
+ if(!/^[\u0E01-\u0E3A\u0E40-\u0E4E ]+$/.test(s)||/^(?:ชาย|หญิง)(?:\s|$)/.test(s)||/(?:การรถไฟ|ประเทศไทย|กรุงเทพ|ชุมพร|ตลิ่งชัน|สถานี|ด่วน|รถนอน|ตั๋ว|ใบเบิก|ใบเสร็จ|โดยสาร|ชั้น|ออก|ถึง|บาท|ขบวน|ประตู|ที่นั่ง|ครฟ)/.test(s))return '';
+ const parts=s.split(/\s+/);if(parts.length<2||parts.length>4||parts.some(w=>w.length<2)||s.replace(/ /g,'').length<6||s.length>80)return '';
+ return parts.join(' ');
+}
+const SERVICE_TYPES='ด่วนพิเศษ\\s*ดีเซลราง|ด่วนพิเศษ|ด่วน|รถเร็ว|เร็ว|ธรรมดา|ชานเมือง|ท้องถิ่น';
+const SERVICE_DAMAGE={'ดวนฟเศษดิเซลราง':'ด่วนพิเศษดีเซลราง'};
+function serviceFromLine(line){
+ const m=normalizeDigit(line).match(new RegExp('(?:^|\\s)(?:ขบวน\\s*(?:รถ)?\\s*)?(\\d{1,4})\\s*('+SERVICE_TYPES+'|ดวนฟเศษดิเซลราง)(?=\\s|$|[0-9])'));
+ if(!m||Number(m[1])<1)return null;
+ return {train:String(Number(m[1])),klass:SERVICE_DAMAGE[m[2]]||m[2].replace(/ด่วนพิเศษ\s+ดีเซลราง/,'ด่วนพิเศษดีเซลราง')};
+}
+function noReservedSeat(text){return /ไม่\s*ระบุ?\s*ที่\s*นั่ง/.test(String(text||''));}
+function parseCoach(text){
+ const coaches=new Set();
+ for(const line of normalizeDigit(text).split('\n')){
+  for(const m of line.matchAll(/(?:คัน\s*ที่|(?:coach|car)\s*(?:no\.?|number)\s*[:#-]?)[\s:#-]*([0-9]{1,3})(?![0-9])/gi))if(Number(m[1])>0)coaches.add(String(Number(m[1])));
+  // OCR variants are only accepted with a distinct seat label and number on the same line.
+  for(const m of line.matchAll(/(?:ค้น|ดัน)\s*ที่\s*([0-9]{1,3})\s+ที่\s*นั่ง\s*\/?\s*[0-9]{1,3}(?!\d)/g))if(Number(m[1])>0)coaches.add(String(Number(m[1])));
+ }
+ return coaches.size===1?[...coaches][0]:'';
 }
 function parseTicket(text){
  const lines=normalizeDigit(text).replace(/\r/g,'').split('\n').map(x=>x.trim()).filter(Boolean),s=lines.join('\n');
- let train=firstMatch(s,/(?:ขบวน\s*(?:รถ)?(?:ที่|เลขที่)?|train\s*(?:no\.?|number)?)[\s:#-]*([0-9]{1,4})/i);
- if(!train)train=firstMatch(s,/\b([0-9]{1,3})\s*(?:ด่วนพิเศษ|ด่วน|รถเร็ว|เร็ว|ธรรมดา|ชานเมือง|ท้องถิ่น)/);
- const klass=firstMatch(s,/(ด่วนพิเศษ\s*ดีเซลราง|ด่วนพิเศษ|ด่วน|รถเร็ว|เร็ว|ธรรมดา|ชานเมือง|ท้องถิ่น)/).replace(/ด่วนพิเศษ\s+ดีเซลราง/,'ด่วนพิเศษดีเซลราง');
+ const headers=lines.map((l,i)=>({i,service:serviceFromLine(l)})).filter(x=>x.service);
+ const uniqueServices=[...new Set(headers.map(x=>JSON.stringify(x.service)))];
+ const service=uniqueServices.length===1?JSON.parse(uniqueServices[0]):null;
+ let train=service?.train||firstMatch(s,/(?:ขบวน\s*(?:รถ)?(?:ที่|เลขที่)?|train\s*(?:no\.?|number)?)[\s:#-]*([0-9]{1,4})/i);
+ const klass=service?.klass||'';
  let name='';
- // A printed SRT ticket typically lists the passenger just AFTER issuance timestamp and BEFORE gender / concession.
- const markers=lines.map((l,i)=>/\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4}\s+\d{1,2}:\d{2}\b/.test(l)?i:-1).filter(i=>i>=0);
- const candidates=lines.map((line,i)=>({value:cleanNameCandidate(line),i})).filter(x=>x.value);
- if(candidates.length){
-  const ranked=candidates.map(c=>({ ...c,score:(markers.length?Math.min(...markers.map(i=>Math.abs(c.i-i-1))):10)+( /(?:ชาย|หญิง|ใบเบิก)/.test(lines[c.i+1]||'')?-4:0)})).sort((a,b)=>a.score-b.score);
-  if(ranked.length===1 || ranked[0].score+2<ranked[1].score)name=ranked[0].value;
- }
+ const gender=/^[\s|:;=\-]*(?:ชาย|หญิง)(?:\s|$)/;
+ const headerIndex=headers.length?headers[0].i:lines.length;
+ const head=lines.slice(0,headerIndex);
+ // Only trust an anchored name: immediately before gender, or a titled line in the passenger header.
+ const genderNames=head.map((l,i)=>gender.test(head[i+1]||'')?cleanNameCandidate(l):'').filter(Boolean);
+ const titledNames=head.filter(l=>/^[\s|:;=\-]*(?:นางสาว|นาย|นาง|เด็กชาย|เด็กหญิง)/.test(l)).map(cleanNameCandidate).filter(Boolean);
+ const nearIssue=[];for(let i=0;i<head.length;i++){if(!/\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}[:.]\d{2}/.test(head[i]))continue;for(let j=i+1;j<Math.min(head.length,i+4);j++){if(gender.test(head[j]))break;const n=cleanNameCandidate(head[j]);if(n)nearIssue.push(n);}}
+ const anchored=[...new Set(genderNames.length?genderNames:titledNames.length?titledNames:nearIssue)];
+ if(anchored.length===1)name=anchored[0];
  // Read station labels from the same line as departure/arrival times.
  // OCR may split or misspell a station; time anchors are more reliable than a fixed station list.
  const stationCatalog=['สถานีกลางกรุงเทพอภิวัฒน์','กรุงเทพอภิวัฒน์','กรุงเทพ','ชุมทางตลิ่งชัน','ตลิ่งชัน','ธนบุรี','บางบำหรุ','ศาลายา','ชุมพร','สุราษฎร์ธานี','หาดใหญ่','ประจวบคีรีขันธ์','หัวหิน','นครศรีธรรมราช','ตรัง','กันตัง','ยะลา','ปาดังเบซาร์','สุไหงโก-ลก'];
- const stationAliases={'ขุมพร':'ชุมพร','ซุมพร':'ชุมพร','ชุมพs':'ชุมพร'};
+ const stationAliases={'ขุมพร':'ชุมพร','ซุมพร':'ชุมพร','ชุมพs':'ชุมพร','ชุมทางตลิงชัน':'ชุมทางตลิ่งชัน','ตลิงชัน':'ตลิ่งชัน','บางบําหรุ':'บางบำหรุ','กรุงเทพอภิวัฒน์':'สถานีกลางกรุงเทพอภิวัฒน์','สถานีึกลางกรุงเทพอภิวัฒน์':'สถานีกลางกรุงเทพอภิวัฒน์'};
+ function canonicalStation(v){return stationAliases[v]||v;} 
  function cleanStationPart(raw){
    return normalizeThaiOCR(raw)
      .replace(/^[\s|:;,.\-–—]+|[\s|:;,.\-–—]+$/g,'')
@@ -67,8 +90,8 @@ function parseTicket(text){
    if(!before||!/[ก-๙]{3,}/.test(before)||/\d{3,}/.test(before))return '';
    // Prefer catalog matches when multiple text fragments remain, but retain unknown station names.
    const canonical=stationCatalog.find(st=>before.includes(st));
-   if(canonical)return canonical;
-   return stationAliases[before]||before;
+   if(canonical)return canonicalStation(canonical);
+   return canonicalStation(before);
  }
  function validClock(value){
    const m=String(value||'').match(/^(\d{1,2})[:.](\d{2})$/);
@@ -125,20 +148,14 @@ function parseTicket(text){
  }
  let date='';
  // First prefer date on SAME LINE as a train/service designation (not timestamp of sale).
- const journey=lines.filter(line=>{const header=line.match(serviceHeader);return (header&&train&&String(Number(header[1]))===String(Number(train)))||/(?:ด่วนพิเศษ|ด่วน|valid\s*ticket|ขบวน)/i.test(line);});
+ const journey=lines.filter(line=>{const h=serviceFromLine(line);return (h&&train&&h.train===train)||/(?:valid\s*ticket|ขบวน)/i.test(line);});
  const dated=[...new Set(journey.map(parseThaiDate).filter(Boolean))];
  if(dated.length===1)date=dated[0];
  if(!date&&dated.length===0){const months=lines.filter(l=>/\d\s*(?:กุย|กูย|ก\.?ย\.?|กันยายน|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|ตุลาคม|พฤศจิกายน|ธันวาคม)/.test(l));if(months.length===1)date=parseThaiDate(months[0]);}
  // A coach number is not a seat number, fare, or ticket ID. Accept only
  // an explicit coach label, and leave ambiguous values for manual confirmation.
- const coaches=new Set();
- for(const line of lines){
-   for(const m of line.matchAll(/(?:คัน\s*ที่|(?:coach|car)\s*(?:no\.?|number)\s*[:#-]?)[\s:#-]*([0-9]{1,3})(?![0-9])/gi)){
-     if(Number(m[1])>0)coaches.add(String(Number(m[1])));
-   }
- }
- const car=coaches.size===1?[...coaches][0]:'';
- return {name,train,klass,date,origin,destination,departure:depart,arrival:arrive,car};
+ const car=parseCoach(s);
+ return {name,train,klass,date,origin:canonicalStation(origin),destination:canonicalStation(destination),departure:depart,arrival:arrive,car};
 }
 
-if(typeof module!=="undefined")module.exports={parseTicket,parseThaiDate};
+if(typeof module!=="undefined")module.exports={parseTicket,parseThaiDate,cleanNameCandidate,serviceFromLine,noReservedSeat,parseCoach};
