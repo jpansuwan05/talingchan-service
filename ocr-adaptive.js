@@ -1,8 +1,8 @@
-/* Adaptive OCR v1.2.1. All pixels stay in the browser. Validated baseline remains authoritative. */
+/* Adaptive OCR v1.2.2. All pixels stay in the browser. Validated baseline remains authoritative. */
 (function(root){
 'use strict';
-const VERSION='1.2.1';
-const zones={name:[.015,.16,.65,.32],nameLine:[.015,.185,.58,.275],service:[.015,.34,.64,.44],date:[.66,.32,.98,.44],times:[.50,.40,.79,.59],car:[.015,.67,.58,.84],carLine:[.015,.72,.49,.82],route:[.015,.40,.81,.61]};
+const VERSION='1.2.2';
+const zones={name:[.015,.16,.65,.32],nameLine:[.015,.185,.58,.275],service:[.015,.34,.64,.44],date:[.64,.36,.99,.49],dateWide:[.61,.30,.99,.53],times:[.50,.40,.79,.59],car:[.015,.67,.58,.84],carLine:[.015,.72,.49,.82],route:[.015,.40,.81,.61]};
 // Find a large connected, light, low-saturation paper region. Conservative: skip uncertain geometry.
 function findPaper(source){
  const scale=Math.min(1,360/Math.max(source.width,source.height)),w=Math.round(source.width*scale),h=Math.round(source.height*scale);
@@ -51,8 +51,21 @@ function candidate(key,text,p){
  if(key==='name'||key==='nameLine')return {name:nameCandidate(text)};
  if(key==='service'){const h=String(text||'').split(/\r?\n/).map(root.serviceFromLine).filter(Boolean);const u=[...new Set(h.map(JSON.stringify))];return u.length===1?JSON.parse(u[0]):{};}
  if(key==='route'){const r=root.parseTicket(text);return {origin:r.origin,destination:r.destination,departure:r.departure,arrival:r.arrival};}
- if(key==='date'){
-  const dates=[...new Set(digits(text).split(/\r?\n/).map(s=>root.parseThaiDate(s)).filter(Boolean))];return {date:dates.length===1?dates[0]:''};
+ if(key==='date'||key==='dateWide'){
+  // Only printed travel-date format, within the journey area. Never use sale timestamps or guess Latin month labels.
+  const dates=new Set();
+  for(const line of digits(text).split(/\r?\n/)){
+   const t=line.trim();
+   if(/\d{1,2}\s*\/\s*\d{1,2}\s*\/\s*\d{2,4}|\d{1,2}[:.]\d{2}/.test(t))continue;
+   const matches=[...t.matchAll(/(?:^|[^0-9])([0-3]?\d)\s*([ก-ฮ][ก-๙.\s]{0,20}?)\s*(\d{4})(?!\d)/g)];
+   for(const m of matches){
+    let month=m[2].trim();
+    // Remove only stray Thai vowel/tone marks from the observed November abbreviation, not other months.
+    if(month.replace(/[.\s\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g,'')==='พย')month='พ.ย.';
+    const iso=root.parseThaiDate(m[1]+' '+month+' '+m[3]);if(iso)dates.add(iso);
+   }
+  }
+  return {date:dates.size===1?[...dates][0]:''};
  }
  if(key==='car'||key==='carLine')return {car:root.parseCoach(text)};
  if(key==='times'){
@@ -73,14 +86,14 @@ async function refine(source,baseline,worker,{enabled=true,onProgress=()=>{},isA
  if(!enabled||!jobs.length)return {parsed:merged,passes,origins,reason:enabled?'ไม่มีช่องเป้าหมายที่ขาด':'baseline only',noSeat};
  if(!ticketEvidence(baseline,rawText))return {parsed:merged,passes,origins,reason:'ไม่ยืนยันรูปแบบตั๋ว — กรอกเองหรือถ่ายใหม่',noSeat};
  const paper=findPaper(source);if(!paper)return {parsed:merged,passes,origins,reason:'ไม่มั่นใจตำแหน่งกระดาษ — ไม่อ่านเสริม',noSeat};
- const need={service:['train','klass'],date:['date'],route:['origin','destination'],times:['departure','arrival'],name:['name'],car:['car'],nameLine:['name'],carLine:['car']};
+ const need={service:['train','klass'],date:['date'],dateWide:['date'],route:['origin','destination'],times:['departure','arrival'],name:['name'],car:['car'],nameLine:['name'],carLine:['car']};
  let activeNoSeat=noSeat;
  for(let j=0;j<jobs.length&&j<8;j++){
   const key=jobs[j];if(!isActive())break;
   if(need[key].every(k=>merged[k])||(activeNoSeat&&(key==='car'||key==='carLine')))continue;
   const start=performance.now();onProgress(key,j+1,jobs.length);
   try{
-   const cv=regionCanvas(source,paper,key,original),psm=['date','service','nameLine','carLine'].includes(key)?'7':'6';
+   const cv=regionCanvas(source,paper,key,original),psm=key==='dateWide'?'11':['date','service','nameLine','carLine'].includes(key)?'7':'6';
    if(typeof worker.setParameters==='function')await worker.setParameters({tessedit_pageseg_mode:psm});
    const r=await worker.recognize(cv,{tessedit_pageseg_mode:psm}),data=r.data||{};
    if(!isActive())break;
@@ -91,7 +104,7 @@ async function refine(source,baseline,worker,{enabled=true,onProgress=()=>{},isA
    const conflicts=Object.entries(values).filter(([field,value])=>value&&merged[field]&&merged[field]!==value).map(([field])=>field);
    if(!conflicts.length)for(const [field,value] of Object.entries(values)){if(!merged[field]&&value&&!(field==='car'&&activeNoSeat)){merged[field]=value;origins[field]='region:'+key;accepted.push(field);}}
    passes.push({key,confidence,elapsed:(performance.now()-start)/1000,text:data.text||'',accepted,conflicts});
-   if(key==='name'&&!merged.name)jobs.push('nameLine');if(key==='car'&&!merged.car&&!activeNoSeat)jobs.push('carLine');
+   if(key==='date'&&!merged.date)jobs.push('dateWide');if(key==='name'&&!merged.name)jobs.push('nameLine');if(key==='car'&&!merged.car&&!activeNoSeat)jobs.push('carLine');
   }catch(e){passes.push({key,elapsed:(performance.now()-start)/1000,error:String(e.message||e),accepted:[]});break;}
  }
  return {parsed:merged,passes,origins,paper,reason:'ตรวจรูปแบบและอ่านเสริมจากภาพต้นฉบับเฉพาะจุด',noSeat:activeNoSeat};
