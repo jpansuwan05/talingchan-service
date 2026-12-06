@@ -38,7 +38,7 @@ function cleanNameCandidate(line){
 function parseTicket(text){
  const lines=normalizeDigit(text).replace(/\r/g,'').split('\n').map(x=>x.trim()).filter(Boolean),s=lines.join('\n');
  let train=firstMatch(s,/(?:ขบวน\s*(?:รถ)?(?:ที่|เลขที่)?|train\s*(?:no\.?|number)?)[\s:#-]*([0-9]{1,4})/i);
- if(!train)train=firstMatch(s,/\b([0-9]{1,3})\s*(?:ด่วนพิเศษ|ด่วน|เร็ว|ธรรมดา)/);
+ if(!train)train=firstMatch(s,/\b([0-9]{1,3})\s*(?:ด่วนพิเศษ|ด่วน|รถเร็ว|เร็ว|ธรรมดา|ชานเมือง|ท้องถิ่น)/);
  const klass=firstMatch(s,/(ด่วนพิเศษ\s*ดีเซลราง|ด่วนพิเศษ|ด่วน|รถเร็ว|เร็ว|ธรรมดา|ชานเมือง|ท้องถิ่น)/).replace(/ด่วนพิเศษ\s+ดีเซลราง/,'ด่วนพิเศษดีเซลราง');
  let name='';
  // A printed SRT ticket typically lists the passenger just AFTER issuance timestamp and BEFORE gender / concession.
@@ -76,30 +76,43 @@ function parseTicket(text){
    return m[1].padStart(2,'0')+':'+m[2];
  }
  let depart=validClock(firstMatch(s,/(?:ออก(?:จาก)?|departure|dep\.?)[\s:]*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})(?!\d)/i));
- const arrive=validClock(firstMatch(s,/(?:ถึง|arrival|arr\.?)[\s:]*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})(?!\d)/i));
+ let arrive=validClock(firstMatch(s,/(?:ถึง|arrival|arr\.?)[\s:]*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})(?!\d)/i));
  let origin='',destination='';
  for(const line of lines){
    if(!origin)origin=stationFromTimeAnchor(line,'departure');
    if(!destination)destination=stationFromTimeAnchor(line,'arrival');
  }
- // Observed SRT OCR confusion: ออก -> oof. Recover only in a paired journey
- // row, following a train/service header and preceding a confirmed arrival row.
- // Do not reinterpret arbitrary English text, issuance timestamps, or unknown locations.
- if((!depart||!origin)&&destination&&arrive){
-   const recovered=[];
-   for(let i=0;i<lines.length;i++){
-     const line=lines[i],m=line.match(/(?:^|\s)oof\s*([0-2]?\d[:.]\d{2})(?!\d)/i);
-     if(!m)continue;
-     const clock=validClock(m[1]);
-     if(!clock)continue;
-     const before=cleanStationPart(line.slice(0,m.index));
-     const st=stationCatalog.find(x=>before===x||before.replace(/\s+/g,'')===x);
-     if(!st||st===destination||(origin&&origin!==st)||(depart&&depart!==clock))continue;
-     const header=lines.slice(Math.max(0,i-4),i).some(l=>/(?:\b\d{1,4}\s*(?:ด่วนพิเศษ|ด่วน|เร็ว|ธรรมดา)|ขบวน\s*(?:รถ)?\s*\d{1,4})/.test(l));
-     const paired=lines.slice(i+1,i+3).some(l=>stationFromTimeAnchor(l,'arrival')===destination&&validClock(firstMatch(l,/(?:ถึง|arrival|arr\.?)[\s:]*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})(?!\d)/i))===arrive);
-     if(header&&paired)recovered.push({station:st,clock});
+ // Recover observed damaged time labels ONLY from consecutive, known-station
+ // journey rows after the matching train header. Never guess a missing clock.
+ // Examples: ออก -> oof / เวอ์ก; ถึง -> ตง.
+ const serviceHeader=/\b([0-9]{1,4})\s*(?:ด่วนพิเศษ|ด่วน|รถเร็ว|เร็ว|ธรรมดา|ชานเมือง|ท้องถิ่น)/;
+ function journeyRow(line,role){
+   const re=role==='departure'
+     ? /(?:^|\s)(?:ออก(?:จาก)?|departure|dep\.?|oof|เวอ์ก)\s*:?\s*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})(?!\d)/gi
+     : /(?:^|\s)(?:ถึง|arrival|arr\.?|ตง)\s*:?\s*(?:เวลา\s*)?([0-2]?\d[:.]\d{2})(?!\d)/gi;
+   const found=[...line.matchAll(re)];
+   if(found.length!==1)return null;
+   // Reject rows with multiple possible clocks or contradictory role labels.
+   const clocks=[...line.matchAll(/(?:^|[^\d])([0-2]?\d[:.]\d{2})(?!\d)/g)];
+   if(clocks.length!==1)return null;
+   const m=found[0],clock=validClock(m[1]);
+   if(!clock)return null;
+   const before=cleanStationPart(line.slice(0,m.index)).replace(/\s+/g,'');
+   const station=stationCatalog.find(x=>before===x.replace(/\s+/g,''));
+   return station?{station,clock}:null;
+ }
+ if(train&&(!depart||!arrive||!origin||!destination)){
+   const pairs=[];
+   for(let i=0;i+1<lines.length;i++){
+     const a=journeyRow(lines[i],'departure'),b=journeyRow(lines[i+1],'arrival');
+     if(!a||!b||a.station===b.station)continue;
+     const preceding=lines.slice(Math.max(0,i-4),i).filter(l=>serviceHeader.test(l));
+     const header=preceding.length?preceding[preceding.length-1].match(serviceHeader):null;
+     if(!header||String(Number(header[1]))!==String(Number(train)))continue;
+     if((origin&&origin!==a.station)||(destination&&destination!==b.station)||(depart&&depart!==a.clock)||(arrive&&arrive!==b.clock))continue;
+     pairs.push({a,b});
    }
-   if(recovered.length===1){origin=origin||recovered[0].station;depart=depart||recovered[0].clock;}
+   if(pairs.length===1){const {a,b}=pairs[0];origin=origin||a.station;destination=destination||b.station;depart=depart||a.clock;arrive=arrive||b.clock;}
  }
  // Older/atypical layouts may place station and time on different lines.
  // Only use catalog fallback when there are exactly two distinct matches.
@@ -112,10 +125,10 @@ function parseTicket(text){
  }
  let date='';
  // First prefer date on SAME LINE as a train/service designation (not timestamp of sale).
- const journey=lines.filter(line=>/(?:ด่วนพิเศษ|ด่วน|valid\s*ticket|ขบวน)/i.test(line));
- const dated=journey.map(parseThaiDate).filter(Boolean);
+ const journey=lines.filter(line=>{const header=line.match(serviceHeader);return (header&&train&&String(Number(header[1]))===String(Number(train)))||/(?:ด่วนพิเศษ|ด่วน|valid\s*ticket|ขบวน)/i.test(line);});
+ const dated=[...new Set(journey.map(parseThaiDate).filter(Boolean))];
  if(dated.length===1)date=dated[0];
- if(!date){const months=lines.filter(l=>/\d\s*(?:กุย|กูย|ก\.?ย\.?|กันยายน|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|ตุลาคม|พฤศจิกายน|ธันวาคม)/.test(l));if(months.length===1)date=parseThaiDate(months[0]);}
+ if(!date&&dated.length===0){const months=lines.filter(l=>/\d\s*(?:กุย|กูย|ก\.?ย\.?|กันยายน|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|ตุลาคม|พฤศจิกายน|ธันวาคม)/.test(l));if(months.length===1)date=parseThaiDate(months[0]);}
  // A coach number is not a seat number, fare, or ticket ID. Accept only
  // an explicit coach label, and leave ambiguous values for manual confirmation.
  const coaches=new Set();
