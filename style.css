@@ -151,3 +151,7 @@ body{height:auto;min-height:100dvh;overflow:auto;padding:12px 0;box-sizing:borde
 @media (orientation: landscape) and (min-width: 750px) {
   .kiosk #ratingView .station-contact { font-size: clamp(14px, 1.25vw, 18px); }
 }
+
+/* 1.1.3: keep the contact visible close to the service buttons. */
+#ratingView .status-line:empty { display: none; }
+#ratingView .station-contact { overflow-wrap: anywhere; }
