@@ -1,7 +1,7 @@
-/* Adaptive OCR v1.2.2. All pixels stay in the browser. Validated baseline remains authoritative. */
+/* Adaptive OCR v1.2.3. All pixels stay in the browser. Validated baseline remains authoritative. */
 (function(root){
 'use strict';
-const VERSION='1.2.2';
+const VERSION='1.2.3';
 const zones={name:[.015,.16,.65,.32],nameLine:[.015,.185,.58,.275],service:[.015,.34,.64,.44],date:[.64,.36,.99,.49],dateWide:[.61,.30,.99,.53],times:[.50,.40,.79,.59],car:[.015,.67,.58,.84],carLine:[.015,.72,.49,.82],route:[.015,.40,.81,.61]};
 // Find a large connected, light, low-saturation paper region. Conservative: skip uncertain geometry.
 function findPaper(source){
@@ -57,9 +57,11 @@ function candidate(key,text,p){
   for(const line of digits(text).split(/\r?\n/)){
    const t=line.trim();
    if(/\d{1,2}\s*\/\s*\d{1,2}\s*\/\s*\d{2,4}|\d{1,2}[:.]\d{2}/.test(t))continue;
-   const matches=[...t.matchAll(/(?:^|[^0-9])([0-3]?\d)\s*([ก-ฮ][ก-๙.\s]{0,20}?)\s*(\d{4})(?!\d)/g)];
+   const matches=[...t.matchAll(/(?:^|[^0-9])([0-3]?\d)\s*([ก-ฮ][ก-๙.,\s]{0,20}?)\s*(\d{4})(?!\d)/g)];
    for(const m of matches){
-    let month=m[2].trim();
+    // OCR may print a comma instead of the period in a Thai month abbreviation.
+    // Restrict normalization to the extracted Thai month token, not the whole line.
+    let month=m[2].trim().replace(/,/g,'.');
     // Remove only stray Thai vowel/tone marks from the observed November abbreviation, not other months.
     if(month.replace(/[.\s\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g,'')==='พย')month='พ.ย.';
     const iso=root.parseThaiDate(m[1]+' '+month+' '+m[3]);if(iso)dates.add(iso);
